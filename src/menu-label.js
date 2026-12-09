@@ -31,12 +31,13 @@ function accountMenuLabel(account) {
 
 function accountMenuLines(account) {
   const name = account.email || `계정 ${account.displayIndex || account.index + 1}`;
+  const title = account.current ? `${name}  [현재]` : name;
   if (account.connected) {
     const fiveHour = account.fiveHour ? `${account.fiveHour.remainingPercent}% 남음` : missingQuotaLabel(account.plan, 'fiveHour');
     const weekly = account.weekly ? `${account.weekly.remainingPercent}% 남음` : missingQuotaLabel(account.plan, 'weekly');
     const unlimitedFiveHour = !account.fiveHour && fiveHour === '제한 없음';
     const usage = unlimitedFiveHour ? `주간 ${weekly}` : `5시간 ${fiveHour}  ·  주간 ${weekly}`;
-    const lines = [name, `    ${usage}`];
+    const lines = [title, `    ${usage}`];
     const weeklyReset = weeklyResetLabel(account.weekly?.resetsAt);
     if (weeklyReset) lines.push(`    ${weeklyReset}`);
     const resetCredits = resetCreditsLabel(account.resetCreditCount);
@@ -49,7 +50,7 @@ function accountMenuLines(account) {
     disconnected: '로그인 필요',
     error: '조회 오류'
   }[account.status] || '로그인 필요';
-  return [name, `    ${status}`];
+  return [title, `    ${status}`];
 }
 
 module.exports = { accountMenuLabel, accountMenuLines, weeklyResetLabel };

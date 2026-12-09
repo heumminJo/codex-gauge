@@ -5,6 +5,22 @@ const count = document.getElementById('account-count');
 const launchCheckbox = document.getElementById('launch-at-login');
 const launchHint = document.getElementById('launch-hint');
 const displayMissingQuota = window.missingQuotaLabel;
+const aliasDialog = document.getElementById('alias-dialog');
+const aliasAccount = document.getElementById('alias-account');
+const aliasInput = document.getElementById('alias-input');
+const aliasError = document.getElementById('alias-error');
+const aliasCancel = document.getElementById('alias-cancel');
+const aliasSave = document.getElementById('alias-save');
+let aliasIndex;
+
+function editAlias(account, accountName) {
+  aliasIndex = account.index;
+  aliasAccount.textContent = accountName;
+  aliasInput.value = account.alias || '';
+  aliasError.hidden = true;
+  aliasDialog.showModal();
+  aliasInput.select();
+}
 
 function formatReset(value) {
   if (!value) return '초기화 시각 없음';
@@ -38,25 +54,50 @@ function renderAccount(account, removable) {
   card.className = 'account';
   const head = document.createElement('div');
   head.className = 'account-head';
+  const accountName = account.email || `계정 ${account.displayIndex}`;
+  const identity = document.createElement('div');
+  identity.className = 'account-identity';
   const name = document.createElement('div');
   name.className = 'account-name';
-  name.textContent = account.email || `계정 ${account.displayIndex}`;
+  name.textContent = account.alias || accountName;
+  name.title = name.textContent;
+  identity.append(name);
+  if (account.alias) {
+    const email = document.createElement('div');
+    email.className = 'account-email';
+    email.textContent = accountName;
+    email.title = accountName;
+    identity.append(email);
+  }
   const plan = document.createElement('span');
   plan.className = 'plan';
   plan.textContent = account.plan || '';
   const headActions = document.createElement('div');
   headActions.className = 'head-actions';
+  if (account.current) {
+    const badge = document.createElement('span');
+    badge.className = 'current-badge';
+    badge.textContent = '현재';
+    headActions.append(badge);
+  }
   headActions.append(plan);
+  const aliasButton = document.createElement('button');
+  aliasButton.type = 'button';
+  aliasButton.className = 'edit-alias';
+  aliasButton.textContent = '별명';
+  aliasButton.setAttribute('aria-label', `${accountName} 별명 편집`);
+  aliasButton.addEventListener('click', () => editAlias(account, accountName));
+  headActions.append(aliasButton);
   if (removable) {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'remove-account';
     remove.textContent = '×';
-    remove.setAttribute('aria-label', `${account.email || `계정 ${account.displayIndex}`} 제거`);
+    remove.setAttribute('aria-label', `${accountName} 제거`);
     remove.addEventListener('click', () => window.codexUsage.removeAccount(account.index).catch(console.error));
     headActions.append(remove);
   }
-  head.append(name, headActions);
+  head.append(identity, headActions);
   card.append(head);
 
   if (account.connected) {
@@ -106,6 +147,27 @@ function renderAccount(account, removable) {
   }
   return card;
 }
+
+aliasCancel.addEventListener('click', () => aliasDialog.close());
+aliasDialog.addEventListener('cancel', event => {
+  if (aliasSave.disabled) event.preventDefault();
+});
+document.getElementById('alias-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  aliasSave.disabled = true;
+  aliasCancel.disabled = true;
+  aliasError.hidden = true;
+  try {
+    await window.codexUsage.setAlias(aliasIndex, aliasInput.value);
+    aliasDialog.close();
+  } catch {
+    aliasError.textContent = '별명을 저장하지 못했어. 다시 시도해줘.';
+    aliasError.hidden = false;
+  } finally {
+    aliasSave.disabled = false;
+    aliasCancel.disabled = false;
+  }
+});
 
 function render(accounts) {
   root.replaceChildren(...accounts.map(account => renderAccount(account, accounts.length > 1)));

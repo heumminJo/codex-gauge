@@ -2,15 +2,21 @@
 
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, Tray, Menu } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { CodexClient } = require('./codex-client');
+const { readStoredAccount, presentAccounts, weeklyTrayTitle } = require('./current-account');
 const { accountMenuLines } = require('./menu-label');
-const { profilePath, profileIndices, prepareProfiles, addProfile, removeProfile } = require('./profiles');
+const { trayBadgeLabel } = require('./tray-badge');
+const {
+  profilePath, profileIndices, prepareProfiles, addProfile, removeProfile, readProfileAlias, writeProfileAlias
+} = require('./profiles');
 
 const REFRESH_MS = 5 * 60 * 1000;
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 const CLI_PATH = findCodexCli();
+const LOCAL_AUTH_PATH = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
 
 function findCodexCli() {
   if (process.env.CODEX_CLI_PATH) return process.env.CODEX_CLI_PATH;
@@ -25,19 +31,36 @@ function findCodexCli() {
 
 let window;
 let tray;
+let trayIcon;
+let emptyTrayIcon;
+let trayBadgeKey;
+let trayBadgeRevision = 0;
 let refreshTimer;
 let quitting = false;
 let activeLoginIndex = null;
 let loginGeneration = 0;
 let loginTimer;
 let profilesRoot;
+let localAccount;
 const clients = new Map();
 const states = [];
 
 function publish() {
   states.forEach((account, position) => { account.displayIndex = position + 1; });
-  if (window && !window.isDestroyed()) window.webContents.send('accounts', states);
-  updateTrayMenu();
+  const accounts = displayedAccounts();
+  if (window && !window.isDestroyed()) window.webContents.send('accounts', accounts);
+  updateTrayMenu(accounts);
+}
+
+function displayedAccounts() {
+  return presentAccounts(states, localAccount, index =>
+    readStoredAccount(path.join(profilePath(profilesRoot, index), 'auth.json'))
+  );
+}
+
+function localAccountChanged() {
+  localAccount = readStoredAccount(LOCAL_AUTH_PATH);
+  publish();
 }
 
 function slot(index) {
@@ -56,7 +79,8 @@ function stateFor(index) {
 }
 
 function replaceState(index, value) {
-  states[statePosition(index)] = { ...value, index };
+  const position = statePosition(index);
+  states[position] = { ...value, index, alias: states[position].alias };
   publish();
   return stateFor(index);
 }
@@ -78,16 +102,24 @@ async function refresh(index, skipPending = false) {
 }
 
 async function refreshAll(skipPending = false) {
+  localAccount = readStoredAccount(LOCAL_AUTH_PATH);
   await Promise.all(states.map(account => refresh(account.index, skipPending)));
-  return states;
+  return displayedAccounts();
 }
 
 function addAccount() {
   const index = addProfile(profilesRoot);
   createClient(index);
-  states.push({ index, status: 'disconnected', connected: false });
+  states.push({ index, status: 'disconnected', connected: false, alias: '' });
   publish();
   return stateFor(index);
+}
+
+function setAccountAlias(index, value) {
+  const account = stateFor(index);
+  account.alias = writeProfileAlias(profilesRoot, index, value);
+  publish();
+  return account.alias;
 }
 
 async function removeAccount(index) {
@@ -209,30 +241,61 @@ function createWindow() {
       window.hide();
     }
   });
-  window.webContents.on('did-finish-load', publish);
+  window.webContents.on('did-finish-load', () => {
+    trayBadgeKey = undefined;
+    publish();
+  });
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(path.join(__dirname, 'trayTemplate.png'));
-  icon.setTemplateImage(true);
-  tray = new Tray(icon);
+  trayIcon = nativeImage.createFromPath(path.join(__dirname, 'trayTemplate.png'));
+  trayIcon.setTemplateImage(true);
+  emptyTrayIcon = nativeImage.createEmpty();
+  tray = new Tray(trayIcon);
   tray.setToolTip('Codex Gauge 사용량');
-  updateTrayMenu();
+  updateTrayMenu(displayedAccounts());
 }
 
-function updateTrayMenu() {
+function updateTrayMenu(accounts) {
   if (!tray) return;
+  updateTrayBadge(accounts[0]);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Codex 사용량', enabled: false },
-    ...states.flatMap(account => [
+    ...accounts.flatMap(account => [
       ...accountMenuLines(account).map(label => ({ label, click: () => window.show() })),
       { type: 'separator' }
     ]),
     { label: '사용량 보기', click: () => window.show() },
-    { label: '새로고침', click: refreshAll },
+    { label: '새로고침', click: () => refreshAll(true) },
     { type: 'separator' },
     { label: '종료', click: () => { quitting = true; app.quit(); } }
   ]));
+}
+
+function updateTrayBadge(account) {
+  const title = weeklyTrayTitle(account);
+  const label = title ? trayBadgeLabel(account) : '';
+  const badgeKey = JSON.stringify([label, title]);
+  if (badgeKey === trayBadgeKey) return;
+  trayBadgeKey = badgeKey;
+  const revision = ++trayBadgeRevision;
+  tray.setTitle(title);
+  tray.setImage(title ? emptyTrayIcon : trayIcon);
+  tray.setToolTip(title ? `Codex Gauge · 주간 ${title} 남음` : 'Codex Gauge 사용량');
+
+  if (!label || !window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) return;
+  const draw = `window.drawTrayBadge(${JSON.stringify(label)}, ${JSON.stringify(title)})`;
+  window.webContents.executeJavaScript(draw).then(representations => {
+    if (quitting || revision !== trayBadgeRevision) return;
+    const image = nativeImage.createEmpty();
+    representations.forEach(representation => image.addRepresentation(representation));
+    if (image.isEmpty()) return;
+    image.setTemplateImage(true);
+    tray.setImage(image);
+    tray.setTitle('');
+  }).catch(() => {
+    // Keep the native percentage title if the renderer is unavailable.
+  });
 }
 
 function createClient(index) {
@@ -275,14 +338,17 @@ app.whenReady().then(async () => {
   prepareProfiles(profilesRoot);
   for (const index of profileIndices(profilesRoot)) {
     createClient(index);
-    states.push({ index, status: 'loading' });
+    states.push({ index, status: 'loading', alias: readProfileAlias(profilesRoot, index) });
   }
 
-  ipcMain.handle('accounts:get', () => states);
+  localAccount = readStoredAccount(LOCAL_AUTH_PATH);
+  fs.watchFile(LOCAL_AUTH_PATH, { interval: 2000, persistent: false }, localAccountChanged);
+  ipcMain.handle('accounts:get', displayedAccounts);
   ipcMain.handle('accounts:refresh', (_, index) => index === null ? refreshAll() : refresh(index));
   ipcMain.handle('accounts:login', (_, index) => login(index));
   ipcMain.handle('accounts:cancel-login', (_, index) => cancelLogin(index));
   ipcMain.handle('accounts:add', addAccount);
+  ipcMain.handle('accounts:set-alias', (_, index, value) => setAccountAlias(index, value));
   ipcMain.handle('accounts:remove', (_, index) => removeAccount(index));
   ipcMain.handle('settings:launch-at-login:get', launchAtLoginState);
   ipcMain.handle('settings:launch-at-login:set', (_, enabled) => setLaunchAtLogin(enabled));
@@ -294,6 +360,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   quitting = true;
+  fs.unwatchFile(LOCAL_AUTH_PATH, localAccountChanged);
   clearInterval(refreshTimer);
   clearLoginTimer();
   clients.forEach(client => client.stop());

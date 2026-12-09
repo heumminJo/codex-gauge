@@ -20,8 +20,24 @@
     <p id="launch-hint"></p>
   </div>
   <footer>남은 비율 · Codex CLI에서 직접 조회</footer>
+  <dialog id="alias-dialog" aria-labelledby="alias-title">
+    <form id="alias-form">
+      <h2 id="alias-title">별명 편집</h2>
+      <p id="alias-account"></p>
+      <label class="alias-label">
+        <span>별명</span>
+        <input id="alias-input" type="text" autocomplete="off" placeholder="비워 두면 별명 제거">
+      </label>
+      <p id="alias-error" class="error" role="alert" hidden></p>
+      <div class="alias-actions">
+        <button id="alias-cancel" type="button">취소</button>
+        <button id="alias-save" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
   <script src="quota-display.js"></script>
   <script src="reset-credits.js"></script>
+  <script src="tray-badge.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
